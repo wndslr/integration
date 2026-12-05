@@ -1,0 +1,487 @@
+{
+  "name": "parts-sync-student4",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "n1-manual-trigger"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e1",
+              "name": "apiBaseUrl",
+              "value": "http://77.67.89.207:8080",
+              "type": "string"
+            },
+            {
+              "id": "e2",
+              "name": "studentLogin",
+              "value": "student4",
+              "type": "string"
+            },
+            {
+              "id": "e3",
+              "name": "studentPassword",
+              "value": "SET_UR_PASSWD",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Environment",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "id": "n2-environment"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "CREATE TABLE IF NOT EXISTS parts_history (\n  part_code text PRIMARY KEY,\n  part_name text,\n  part_description text,\n  part_type text,\n  part_status text,\n  part_price text,\n  part_quantity integer,\n  cms_updated_at text,\n  active_in_cms boolean NOT NULL DEFAULT true,\n  first_seen_at timestamptz NOT NULL DEFAULT now(),\n  last_synced_at timestamptz\n);\nCREATE INDEX IF NOT EXISTS idx_parts_history_active ON parts_history (active_in_cms);",
+        "options": {}
+      },
+      "name": "Ensure History Table",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "id": "n3-ensure-table",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Забираем все страницы CMS, пока не придёт пустая.\nconst env = $('Environment').first().json;\nconst base = env.apiBaseUrl.replace(/\\/+$/, '');\nconst authHeader = 'Basic ' + Buffer.from(`${env.studentLogin}:${env.studentPassword}`).toString('base64');\nconst pageSize = 10;\n\nlet pageIndex = 0;\nlet collected = [];\n\nwhile (true) {\n  const response = await this.helpers.httpRequest({\n    method: 'GET',\n    url: `${base}/cms/spares`,\n    qs: { page: pageIndex, size: pageSize },\n    headers: { Authorization: authHeader },\n    json: true,\n  });\n\n  const items = Array.isArray(response) ? response : [];\n  if (items.length === 0) break;\n\n  collected = collected.concat(items);\n  pageIndex += 1;\n\n  if (pageIndex > 5000) {\n    throw new Error('Превышен разумный лимит страниц — проверь логику пагинации');\n  }\n}\n\nif (collected.length === 0) {\n  throw new Error('CMS вернула пустой список деталей — прерываю синхронизацию, чтобы не затереть историю');\n}\n\nreturn collected.map((item) => ({ json: item }));"
+      },
+      "name": "Fetch All CMS Pages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "id": "n4-fetch-cms-pages"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Приводим поля CMS к колонкам нашей БД и убираем дубли по part_code.\nconst now = new Date().toISOString();\nconst byCode = {};\n\nfor (const { json: s } of $input.all()) {\n  byCode[s.spareCode] = {\n    part_code: s.spareCode,\n    part_name: s.spareName ?? null,\n    part_description: s.spareDescription ?? null,\n    part_type: s.spareType ?? null,\n    part_status: s.spareStatus ?? null,\n    part_price: s.price == null ? null : String(s.price),\n    part_quantity: s.quantity ?? null,\n    cms_updated_at: s.updatedAt ?? null,\n    active_in_cms: true,\n    last_synced_at: now,\n  };\n}\n\nreturn Object.values(byCode).map((row) => ({ json: row }));"
+      },
+      "name": "Normalize Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ],
+      "id": "n5-normalize-fields"
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "mode": "list",
+          "value": "parts_history"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": [
+            "part_code"
+          ],
+          "schema": [
+            {
+              "id": "part_code",
+              "displayName": "part_code",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "part_name",
+              "displayName": "part_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false,
+              "removed": false
+            },
+            {
+              "id": "part_description",
+              "displayName": "part_description",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false,
+              "removed": false
+            },
+            {
+              "id": "part_type",
+              "displayName": "part_type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false,
+              "removed": false
+            },
+            {
+              "id": "part_status",
+              "displayName": "part_status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false,
+              "removed": false
+            },
+            {
+              "id": "part_price",
+              "displayName": "part_price",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false,
+              "removed": false
+            },
+            {
+              "id": "part_quantity",
+              "displayName": "part_quantity",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": false,
+              "removed": false
+            },
+            {
+              "id": "cms_updated_at",
+              "displayName": "cms_updated_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false,
+              "removed": false
+            },
+            {
+              "id": "active_in_cms",
+              "displayName": "active_in_cms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": false,
+              "removed": false
+            },
+            {
+              "id": "last_synced_at",
+              "displayName": "last_synced_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "Upsert Parts",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1100,
+        0
+      ],
+      "id": "n6-upsert-parts",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Собираем список кодов деталей, которые реально были в этой выгрузке CMS.\nconst codes = $('Normalize Fields').all().map((i) => i.json.part_code);\nreturn [{ json: { codes } }];"
+      },
+      "name": "Build Current Codes List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ],
+      "id": "n7-build-codes-list"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE parts_history\nSET active_in_cms = false\nWHERE active_in_cms = true\n  AND part_code <> ALL ($1::text[]);",
+        "options": {
+          "queryReplacement": "={{ [$json.codes] }}"
+        }
+      },
+      "name": "Mark Parts Missing From CMS",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1540,
+        0
+      ],
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "id": "n8-mark-missing",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT part_code, part_name, part_description, part_type, part_status, part_price, part_quantity, cms_updated_at\nFROM parts_history\nORDER BY part_code;",
+        "options": {}
+      },
+      "name": "Select Current State",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1760,
+        0
+      ],
+      "executeOnce": true,
+      "id": "n9-select-state",
+      "credentials": {
+        "postgres": {
+          "id": "REPLACE_ME",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Формируем CSV: UTF-8, разделитель ';', без заголовка.\nfunction escapeField(value) {\n  const str = value === null || value === undefined ? '' : String(value);\n  return /[;\"\\n\\r]/.test(str) ? '\"' + str.replace(/\"/g, '\"\"') + '\"' : str;\n}\n\nconst rows = $input.all().map(({ json: r }) => [\n  r.part_code,\n  r.part_name,\n  r.part_description,\n  r.part_type,\n  r.part_status,\n  r.part_price,\n  r.part_quantity,\n  r.cms_updated_at,\n].map(escapeField).join(';'));\n\nreturn [{ json: { csvBody: rows.join('\\n'), totalRows: rows.length } }];"
+      },
+      "name": "Build CSV",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        0
+      ],
+      "id": "n10-build-csv"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Токен нужен только для отправки в Report API, берём его прямо перед отправкой.\nconst env = $('Environment').first().json;\nconst base = env.apiBaseUrl.replace(/\\/+$/, '');\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: `${base}/auth/token`,\n  body: { username: env.studentLogin, password: env.studentPassword },\n  json: true,\n});\n\nif (!response || !response.token) {\n  throw new Error('Не удалось получить токен для Report API');\n}\n\nreturn [{ json: { token: response.token } }];"
+      },
+      "name": "Request Access Token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        0
+      ],
+      "id": "n11-request-token"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Environment').first().json.apiBaseUrl }}/report/csv",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $('Request Access Token').first().json.token }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "text/csv",
+        "body": "={{ $('Build CSV').first().json.csvBody }}",
+        "options": {}
+      },
+      "name": "Send Report CSV",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        0
+      ],
+      "id": "n12-send-report"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Environment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Environment": {
+      "main": [
+        [
+          {
+            "node": "Ensure History Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure History Table": {
+      "main": [
+        [
+          {
+            "node": "Fetch All CMS Pages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch All CMS Pages": {
+      "main": [
+        [
+          {
+            "node": "Normalize Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Fields": {
+      "main": [
+        [
+          {
+            "node": "Upsert Parts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Parts": {
+      "main": [
+        [
+          {
+            "node": "Build Current Codes List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Current Codes List": {
+      "main": [
+        [
+          {
+            "node": "Mark Parts Missing From CMS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Parts Missing From CMS": {
+      "main": [
+        [
+          {
+            "node": "Select Current State",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Current State": {
+      "main": [
+        [
+          {
+            "node": "Build CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build CSV": {
+      "main": [
+        [
+          {
+            "node": "Request Access Token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request Access Token": {
+      "main": [
+        [
+          {
+            "node": "Send Report CSV",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "student4-own-v1",
+  "nodeGroups": [],
+  "id": "parts-sync-student4",
+  "tags": []
+}
