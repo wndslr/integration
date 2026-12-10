@@ -19,7 +19,7 @@
             {
               "id": "e1",
               "name": "apiBaseUrl",
-              "value": "http://77.67.89.207:8080",
+              "value": "http://77.67.89.207:8080/",
               "type": "string"
             },
             {
