@@ -109,6 +109,10 @@ CMS и Report API эмулируются учебным API: `http://92.255.174.
 
 ```
 integration/
+├── db
+    ├── init.sql # Инициализация БД
+    ├── parts_history_period1.sql # Дамп 1 периода
+    ├── parts_history_period2.sql # Дамп 2 периода
 ├── README.md
 ├── n8n-integration.json     # workflow для импорта в n8n
 ├── schema.sql                # схема таблицы parts_history
